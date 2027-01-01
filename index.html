@@ -11,7 +11,7 @@ button{padding:12px 24px;font-size:16px;border:none;border-radius:8px;cursor:poi
 #start{background:#0a0;color:#fff;font-weight:bold}
 #stop{background:#c00;color:#fff}
 #link{background:#222;color:#0f0;padding:12px;border-radius:8px;word-break:break-all;margin-top:12px;font-size:14px;display:none}
-#copy{background:#06c;color:#fff;display:none}
+#copy,#unmute{background:#06c;color:#fff;display:none}
 #status{color:#ff0;margin-top:10px;font-size:14px}
 </style>
 </head>
@@ -22,129 +22,102 @@ button{padding:12px 24px;font-size:16px;border:none;border-radius:8px;cursor:poi
 <br>
 <button id="start">ابدأ البث</button>
 <button id="stop" style="display:none">أوقف</button>
+<button id="unmute">شغّل الصوت</button>
 <div id="link"></div>
-<button id="copy" onclick="copyLink()">نسخ الرابط</button>
+<button id="copy">نسخ الرابط</button>
 
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script>
-let peer, localStream, activeCall;
-const video = document.getElementById('video');
-const linkDiv = document.getElementById('link');
-const copyBtn = document.getElementById('copy');
-const statusDiv = document.getElementById('status');
+const $ = id => document.getElementById(id);
+const video = $('video');
+const watchId = new URLSearchParams(location.search).get('watch');
+let peer, localStream;
 
-const params = new URLSearchParams(location.search);
-const watchId = params.get('watch');
+function setStatus(t){ $('status').textContent = t; }
 
-function setStatus(t){ statusDiv.textContent = t; }
-
-const peerConfig = {
-    host: 'peerjs-server.herokuapp.com',   // سيرفر بديل
-    port: 443,
-    path: '/',
-    secure: true,
-    config: {
-        iceServers: [
-            { urls: 'stun:stun.l.google.com:19302' },
-            { urls: 'stun:stun1.l.google.com:19302' },
-            {
-                urls: 'turn:openrelay.metered.ca:80',
-                username: 'openrelayproject',
-                credential: 'openrelayproject'
-            },
-            {
-                urls: 'turn:openrelay.metered.ca:443',
-                username: 'openrelayproject',
-                credential: 'openrelayproject'
-            }
-        ]
-    }
-};
+function onError(err){
+    setStatus('خطأ: ' + err.type);
+    console.error(err);
+}
 
 if (!watchId) {
-    document.getElementById('start').onclick = async () => {
+    // ===== صاحب البث =====
+    $('start').onclick = async () => {
+        $('start').disabled = true;
         try {
             setStatus('جاري تشغيل الكاميرا...');
             localStream = await navigator.mediaDevices.getUserMedia({
                 video: { facingMode: 'user' },
                 audio: true
             });
-            video.srcObject = localStream;
-            video.muted = true;
-
-            setStatus('جاري الاتصال بالسيرفر...');
-            peer = new Peer(undefined, peerConfig);
-
-            peer.on('open', (id) => {
-                setStatus('البث جاهز ✅');
-                const watchUrl = location.origin + location.pathname + '?watch=' + id;
-                linkDiv.innerHTML = '<b>رابط المشاهدة:</b><br>' + watchUrl;
-                linkDiv.style.display = 'block';
-                copyBtn.style.display = 'inline-block';
-                copyBtn.dataset.url = watchUrl;
-                document.getElementById('start').style.display = 'none';
-                document.getElementById('stop').style.display = 'inline-block';
-            });
-
-            peer.on('error', (err) => {
-                setStatus('خطأ في الشبكة: ' + err.type);
-                console.error(err);
-            });
-
-            peer.on('call', (call) => {
-                call.answer(localStream);
-                activeCall = call;
-            });
-
         } catch (e) {
             setStatus('خطأ في الكاميرا: ' + e.message);
+            $('start').disabled = false;
+            return;
         }
+        video.srcObject = localStream;
+
+        setStatus('جاري الاتصال بالسيرفر...');
+        peer = new Peer();   // سيرفر PeerJS الافتراضي
+        peer.on('error', onError);
+
+        peer.on('open', id => {
+            const url = location.origin + location.pathname + '?watch=' + id;
+            setStatus('البث جاهز ✅');
+            $('link').textContent = url;
+            $('link').style.display = 'block';
+            $('copy').style.display = 'inline-block';
+            $('start').style.display = 'none';
+            $('stop').style.display = 'inline-block';
+        });
+
+        // لما مشاهد يتصل، صاحب البث هو اللي يكلمه ويبعتله الفيديو
+        peer.on('connection', conn => {
+            conn.on('open', () => peer.call(conn.peer, localStream));
+        });
     };
 
-    document.getElementById('stop').onclick = () => {
-        if (localStream) localStream.getTracks().forEach(t => t.stop());
-        if (peer) peer.destroy();
+    $('stop').onclick = () => {
+        localStream.getTracks().forEach(t => t.stop());
+        peer.destroy();
         location.reload();
     };
 
-} else {
-    document.getElementById('start').style.display = 'none';
-    setStatus('جاري الاتصال بالبث...');
-    linkDiv.innerHTML = 'انتظر قليلاً...';
-    linkDiv.style.display = 'block';
+    $('copy').onclick = () => {
+        navigator.clipboard.writeText($('link').textContent)
+            .then(() => alert('تم نسخ الرابط'))
+            .catch(() => alert('انسخ الرابط يدوي'));
+    };
 
-    peer = new Peer(undefined, peerConfig);
+} else {
+    // ===== المشاهد =====
+    $('start').style.display = 'none';
+    setStatus('جاري الاتصال بالبث...');
+
+    peer = new Peer();
+    peer.on('error', onError);
+
+    peer.on('call', call => {
+        call.answer();
+        call.on('stream', stream => {
+            video.srcObject = stream;
+            video.play().catch(console.error);
+            setStatus('البث شغال ✅');
+            $('unmute').style.display = 'inline-block';
+        });
+        call.on('close', () => setStatus('انتهى البث'));
+    });
 
     peer.on('open', () => {
-        setStatus('جاري الطلب...');
-        const call = peer.call(watchId, new MediaStream());
-        activeCall = call;
-
-        call.on('stream', (remoteStream) => {
-            video.srcObject = remoteStream;
-            video.muted = false;
-            video.play();
-            setStatus('البث شغال ✅');
-            linkDiv.innerHTML = 'البث شغال ✅';
-        });
-
-        call.on('close', () => {
-            setStatus('انتهى البث');
-            linkDiv.innerHTML = 'انتهى البث';
-        });
+        const conn = peer.connect(watchId);
+        conn.on('close', () => setStatus('انتهى البث'));
     });
 
-    peer.on('error', (err) => {
-        setStatus('خطأ: ' + err.type);
-        console.error(err);
-    });
-}
-
-function copyLink() {
-    const url = copyBtn.dataset.url;
-    navigator.clipboard.writeText(url).then(() => {
-        alert('تم نسخ الرابط:\n' + url);
-    });
+    $('unmute').onclick = () => {
+        video.muted = false;
+        video.play();
+        $('unmute').style.display = 'none';
+    };
 }
 </script>
 </body>
