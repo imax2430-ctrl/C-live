@@ -34,12 +34,11 @@ const $ = id => document.getElementById(id);
 const video = $('video');
 const params = new URLSearchParams(location.search);
 
-const watchId   = params.get('watch');  // مشاهدة
-let   ownerName = params.get('user');   // اسم المستخدم من URL
+const watchId   = params.get('watch');   // 👈 رابط البث اللي المشاهد يفتحه
+const ownerName = params.get('user');    // 👈 اسم المستخدم (من textview1)
 
 let peer, localStream;
 
-// ===== إعداد Firebase =====
 const firebaseConfig = {
   apiKey: "YOUR_API_KEY",
   authDomain: "YOUR_PROJECT.firebaseapp.com",
@@ -55,7 +54,7 @@ const db = firebase.database();
 function setStatus(t){ $('status').textContent = t; }
 function onError(err){ setStatus('خطأ: ' + err.type); console.error(err); }
 
-// ===== 1) المشاهد =====
+// ============ 1) المشاهد (watch=xxx) ============
 if (watchId) {
     $('start').style.display = 'none';
     setStatus('جاري الاتصال بالبث...');
@@ -87,114 +86,78 @@ if (watchId) {
         $('unmute').style.display = 'none';
     };
 }
-// ===== 2) صاحب البث =====
-else {
-    // لو مفيش ownerName من URL → نقرأه من Firebase (اللي Sketchware حطه)
-    if (!ownerName) {
-        db.ref('clink/currentUser').once('value').then(snap => {
-            if (snap.exists()) {
-                ownerName = snap.val();
-                console.log('👤 الاسم من Firebase:', ownerName);
-            } else {
-                console.warn('⚠️ مفيش currentUser في Firebase');
-            }
-        }).catch(err => console.error('فشل قراءة currentUser:', err));
-    }
-
-    // ابدأ البث (زر أو تلقائي)
-    if (params.get('auto') === '1') {
-        // تلقائي لو ?auto=1
-        setTimeout(startBroadcast, 500);
-    }
-    $('start').onclick = startBroadcast;
-
-    async function startBroadcast() {
-        $('start').disabled = true;
-        try {
-            setStatus('جاري تشغيل الكاميرا...');
-            localStream = await navigator.mediaDevices.getUserMedia({
-                video: { facingMode: 'user' },
-                audio: true
-            });
-        } catch (e) {
-            setStatus('خطأ في الكاميرا: ' + e.message);
-            $('start').disabled = false;
-            return;
-        }
-        video.srcObject = localStream;
-
-        setStatus('جاري الاتصال بالسيرفر...');
-        peer = new Peer();
-        peer.on('error', onError);
-
-        peer.on('open', id => {
-            // ✅ رابط البث اللي يتحفظ
-            const streamUrl = location.origin + location.pathname + '?watch=' + id;
-
-            // ✅ احفظ الرابط في Firebase
-            const saveUrl = () => {
-                if (!ownerName) {
-                    console.warn('⚠️ مفيش اسم → مش هيحفظ');
-                    setStatus('⚠️ مفيش اسم مستخدم في Firebase');
-                    return;
-                }
-                db.ref('clink/' + ownerName).update({
-                    link: streamUrl,
-                    peerId: id,
-                    active: true,
-                    updatedAt: firebase.database.ServerValue.TIMESTAMP
-                }).then(() => {
-                    console.log('✅ تم الحفظ في clink/' + ownerName + '/link');
-                    setStatus('✅ تم حفظ الرابط في Firebase');
-                }).catch(err => {
-                    console.error('فشل الحفظ:', err);
-                    setStatus('❌ فشل حفظ الرابط');
-                });
-            };
-
-            // لو ownerName جاهز، احفظ فوراً
-            if (ownerName) {
-                saveUrl();
-            } else {
-                // لو لسه مش جاهز، استنى لحظة ثم اقرأه
-                db.ref('clink/currentUser').once('value').then(snap => {
-                    if (snap.exists()) {
-                        ownerName = snap.val();
-                        saveUrl();
-                    } else {
-                        setStatus('⚠️ مفيش اسم مستخدم — اكتبه في التطبيق أولاً');
-                    }
-                });
-            }
-
-            setStatus('البث جاهز ✅');
-            $('link').textContent = streamUrl;
-            $('link').style.display = 'block';
-            $('copy').style.display = 'inline-block';
-            $('start').style.display = 'none';
-            $('stop').style.display = 'inline-block';
-        });
-
-        peer.on('connection', conn => {
-            conn.on('open', () => peer.call(conn.peer, localStream));
-        });
-    }
-
-    $('stop').onclick = () => {
-        if (localStream) localStream.getTracks().forEach(t => t.stop());
-        if (peer) peer.destroy();
-        if (ownerName) {
-            db.ref('clink/' + ownerName).update({ active: false, link: null });
-        }
-        location.reload();
-    };
-
-    $('copy').onclick = () => {
-        navigator.clipboard.writeText($('link').textContent)
-            .then(() => alert('تم نسخ الرابط'))
-            .catch(() => alert('انسخ الرابط يدوي'));
-    };
+// ============ 2) صفحة عرض البث (من textview2) ============
+// الرابط اللي في textview2 = ?user=أحمد
+// دي صفحة "تشغيل البث" — اللي يفتحها يدوس ابدأ البث
+else if (ownerName) {
+    setStatus('مرحباً ' + ownerName + ' — اضغط ابدأ البث');
+    $('start').onclick = () => startBroadcast(ownerName);
 }
+// ============ 3) فتح عادي ============
+else {
+    $('start').onclick = () => startBroadcast(null);
+}
+
+async function startBroadcast(owner) {
+    $('start').disabled = true;
+    try {
+        setStatus('جاري تشغيل الكاميرا...');
+        localStream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: 'user' },
+            audio: true
+        });
+    } catch (e) {
+        setStatus('خطأ في الكاميرا: ' + e.message);
+        $('start').disabled = false;
+        return;
+    }
+    video.srcObject = localStream;
+
+    setStatus('جاري الاتصال بالسيرفر...');
+    peer = new Peer();
+    peer.on('error', onError);
+
+    peer.on('open', id => {
+        // ✅ رابط البث اللي المشاهد يفتحه
+        const streamUrl = location.origin + location.pathname + '?watch=' + id;
+
+        // ✅ حفظ رابط البث في Firebase تحت اسم صاحب الرابط (textview1)
+        if (owner) {
+            db.ref('clink/' + owner).update({
+                name: owner,
+                link: streamUrl,
+                peerId: id,
+                active: true,
+                updatedAt: firebase.database.ServerValue.TIMESTAMP
+            }).then(() => console.log('✅ تم حفظ رابط البث في clink/' + owner + '/link'))
+              .catch(err => console.error('فشل:', err));
+        }
+
+        setStatus('البث جاهز ✅');
+        $('link').textContent = streamUrl;
+        $('link').style.display = 'block';
+        $('copy').style.display = 'inline-block';
+        $('start').style.display = 'none';
+        $('stop').style.display = 'inline-block';
+    });
+
+    peer.on('connection', conn => {
+        conn.on('open', () => peer.call(conn.peer, localStream));
+    });
+}
+
+$('stop').onclick = () => {
+    if (localStream) localStream.getTracks().forEach(t => t.stop());
+    if (peer) peer.destroy();
+    if (ownerName) db.ref('clink/' + ownerName).update({ active: false, link: null });
+    location.reload();
+};
+
+$('copy').onclick = () => {
+    navigator.clipboard.writeText($('link').textContent)
+        .then(() => alert('تم نسخ الرابط'))
+        .catch(() => alert('انسخ الرابط يدوي'));
+};
 </script>
 </body>
 </html>
