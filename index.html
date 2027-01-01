@@ -12,6 +12,8 @@ button{padding:12px 24px;font-size:16px;border:none;border-radius:8px;cursor:poi
 #stop{background:#c00;color:#fff;display:none}
 #link{background:#222;color:#0f0;padding:12px;border-radius:8px;word-break:break-all;margin-top:12px;font-size:14px;display:none}
 #copy,#unmute{background:#06c;color:#fff;display:none}
+#fbStatus{background:#333;color:#ff0;padding:12px;border-radius:8px;margin-top:12px;font-size:13px;word-break:break-all;min-height:20px}
+#retry{background:#f80;color:#fff;display:none}
 #status{color:#ff0;margin-top:10px;font-size:14px}
 </style>
 </head>
@@ -26,25 +28,58 @@ button{padding:12px 24px;font-size:16px;border:none;border-radius:8px;cursor:poi
 <div id="link"></div>
 <button id="copy">نسخ الرابط</button>
 
+<div id="fbStatus">🔵 جاري التحضير...</div>
+<button id="retry">إعادة محاولة الإرسال للفايربس</button>
+
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const video = $('video');
 const params = new URLSearchParams(location.search);
 
-const watchId  = params.get('watch'); // لو فيه watch يبقى ده مشاهد
-const userName = params.get('user');  // اسم textview1
+const watchId  = params.get('watch');
+const userName = params.get('user');
 
 const DB_URL = "https://v5rat-cfa27-default-rtdb.firebaseio.com";
 
 let peer, localStream;
+let lastGreenLink = null;
+let lastPeerId = null;
 
 function setStatus(t){ $('status').textContent = t; }
+function fb(t, color){
+    $('fbStatus').textContent = t;
+    $('fbStatus').style.color = color || '#ff0';
+}
 function onError(err){ setStatus('خطأ: ' + err.type); console.error(err); }
 
-// ============ 1) المشاهدة ============
+// ✅ اختبار اتصال Firebase فوراً عند فتح الصفحة
+async function testFirebase() {
+    fb("🔵 اختبار الاتصال بـ Firebase...");
+    try {
+        const url = DB_URL + "/clink/__test__.json";
+        const res = await fetch(url, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ping: Date.now() })
+        });
+        const txt = await res.text();
+        console.log("Test Firebase:", res.status, txt);
+        if (!res.ok) {
+            fb("❌ Firebase رافض الكتابة (HTTP " + res.status + "). راجع Rules.\nرد السيرفر: " + txt, "red");
+        } else {
+            fb("✅ Firebase جاهز للكتابة", "lime");
+        }
+    } catch (e) {
+        fb("❌ خطأ شبكة: " + e.message, "red");
+    }
+}
+
+// ============ المشاهدة ============
 if (watchId) {
     $('start').style.display = 'none';
+    $('fbStatus').style.display = 'none';
+    $('retry').style.display = 'none';
     setStatus('جاري الاتصال بالبث...');
 
     peer = new Peer();
@@ -74,15 +109,20 @@ if (watchId) {
         $('unmute').style.display = 'none';
     };
 }
-// ============ 2) صفحة البث ============
+// ============ صفحة البث ============
 else {
+    // 1) اختبر Firebase على طول
+    testFirebase();
+
+    // 2) ابدأ البث
     if (userName) {
-        startBroadcast(userName);
+        // لو اسم موجود -> ابدأ تلقائي
+        setTimeout(startBroadcast, 300);
     } else {
-        $('start').onclick = () => startBroadcast(null);
+        $('start').onclick = startBroadcast;
     }
 
-    async function startBroadcast(owner) {
+    async function startBroadcast() {
         $('start').disabled = true;
         try {
             setStatus('جاري تشغيل الكاميرا...');
@@ -101,9 +141,10 @@ else {
         peer = new Peer();
         peer.on('error', onError);
 
-        peer.on('open', async id => {
-            // ده الرابط الأخضر اللي بيظهر في الصورة
+        peer.on('open', id => {
             const greenLink = location.origin + location.pathname + '?watch=' + id;
+            lastGreenLink = greenLink;
+            lastPeerId = id;
 
             $('link').textContent = greenLink;
             $('link').style.display = 'block';
@@ -111,29 +152,12 @@ else {
             $('start').style.display = 'none';
             $('stop').style.display = 'inline-block';
 
-            // ✅ إرسال الرابط الأخضر للفايربس تحت اسم textview1
-            if (owner) {
-                try {
-                    const path = DB_URL + "/clink/" + encodeURIComponent(owner) + ".json";
-                    const res = await fetch(path, {
-                        method: "PATCH",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({
-                            user: owner,
-                            roomLink: location.origin + location.pathname + '?user=' + encodeURIComponent(owner),
-                            link: greenLink,
-                            peerId: id,
-                            active: true,
-                            updatedAt: Date.now()
-                        })
-                    });
-                    if (!res.ok) throw new Error("HTTP " + res.status);
-                    setStatus('✅ تم إرسال الرابط للفايربس باسم: ' + owner);
-                } catch (err) {
-                    setStatus('❌ فشل الإرسال للفايربس: ' + err.message);
-                }
+            // ✅ الإرسال للفايربس
+            if (userName) {
+                saveToFirebase(userName, greenLink, id);
             } else {
-                setStatus('⚠️ مفيش اسم مستخدم في الرابط (?user=)');
+                fb("⚠️ مفيش اسم مستخدم في الرابط (محتاج ?user=اسم)", "orange");
+                $('retry').style.display = 'inline-block';
             }
         });
 
@@ -142,15 +166,47 @@ else {
         });
     }
 
+    async function saveToFirebase(owner, greenLink, peerId) {
+        const url = DB_URL + "/clink/" + encodeURIComponent(owner) + ".json";
+        fb("⏳ جاري حفظ الرابط في: " + url);
+        try {
+            const res = await fetch(url, {
+                method: "PUT",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    user: owner,
+                    link: greenLink,
+                    peerId: peerId,
+                    active: true,
+                    updatedAt: Date.now()
+                })
+            });
+            const txt = await res.text();
+            console.log("Save response:", res.status, txt);
+            if (!res.ok) {
+                fb("❌ فشل الحفظ (HTTP " + res.status + ")\n" + txt, "red");
+                $('retry').style.display = 'inline-block';
+                return;
+            }
+            fb("✅ تم حفظ الرابط الأخضر بنجاح تحت اسم: " + owner + "\n" + greenLink, "lime");
+            $('retry').style.display = 'none';
+        } catch (e) {
+            fb("❌ خطأ شبكة أثناء الحفظ: " + e.message, "red");
+            $('retry').style.display = 'inline-block';
+        }
+    }
+
+    $('retry').onclick = () => {
+        if (userName && lastGreenLink) {
+            saveToFirebase(userName, lastGreenLink, lastPeerId);
+        } else {
+            fb("⚠️ مفيش رابط لحفظه لسه", "orange");
+        }
+    };
+
     $('stop').onclick = () => {
         if (localStream) localStream.getTracks().forEach(t => t.stop());
         if (peer) peer.destroy();
-        if (userName) {
-            fetch(DB_URL + "/clink/" + encodeURIComponent(userName) + "/active.json", {
-                method: "PUT",
-                body: "false"
-            }).catch(()=>{});
-        }
         location.reload();
     };
 
