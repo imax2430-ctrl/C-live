@@ -32,12 +32,21 @@ button{padding:12px 24px;font-size:16px;border:none;border-radius:8px;cursor:poi
 <script>
 const $ = id => document.getElementById(id);
 const video = $('video');
-const watchId = new URLSearchParams(location.search).get('watch');
+const params = new URLSearchParams(location.search);
+const watchId = params.get('watch');
+const userName = params.get('name');   // ← الاسم جاي من Sketchware
+
 let peer, localStream;
 
-// ===== تهيئة Firebase =====
+// ===== إعداد Firebase =====
 const firebaseConfig = {
-    databaseURL: "https://v5rat-cfa27-default-rtdb.firebaseio.com/"
+  apiKey: "YOUR_API_KEY",
+  authDomain: "YOUR_PROJECT.firebaseapp.com",
+  databaseURL: "https://YOUR_PROJECT-default-rtdb.firebaseio.com",
+  projectId: "YOUR_PROJECT",
+  storageBucket: "YOUR_PROJECT.appspot.com",
+  messagingSenderId: "YOUR_SENDER_ID",
+  appId: "YOUR_APP_ID"
 };
 firebase.initializeApp(firebaseConfig);
 const db = firebase.database();
@@ -47,8 +56,15 @@ function onError(err){ setStatus('خطأ: ' + err.type); console.error(err); }
 
 if (!watchId) {
     // ===== صاحب البث =====
-    $('start').onclick = async () => {
-        $('start').disabled = true;
+    if (!userName) {
+        setStatus('❌ مفيش اسم مستخدم — افتح الرابط من التطبيق');
+        $('start').style.display = 'none';
+    } else {
+        // نبدأ البث تلقائياً أول ما الصفحة تفتح
+        startBroadcast();
+    }
+
+    async function startBroadcast() {
         try {
             setStatus('جاري تشغيل الكاميرا...');
             localStream = await navigator.mediaDevices.getUserMedia({
@@ -57,7 +73,6 @@ if (!watchId) {
             });
         } catch (e) {
             setStatus('خطأ في الكاميرا: ' + e.message);
-            $('start').disabled = false;
             return;
         }
         video.srcObject = localStream;
@@ -69,28 +84,34 @@ if (!watchId) {
         peer.on('open', id => {
             const url = location.origin + location.pathname + '?watch=' + id;
 
-            // ===== اكتب إلى Firebase: clive/{اسم المستخدم} = الرابط =====
-            const streamerName = new URLSearchParams(location.search).get('name') || 'default';
-            db.ref('clive/' + streamerName).set(url)
-                .then(() => console.log('تم حفظ الرابط في Firebase'))
-                .catch(err => console.error('فشل الحفظ:', err));
+            // ===== حفظ الرابط في Firebase =====
+            db.ref('clive/' + userName).set({
+                link: url,
+                peerId: id,
+                createdAt: firebase.database.ServerValue.TIMESTAMP
+            }).then(() => {
+                console.log('✅ تم حفظ الرابط في Firebase');
+            }).catch(err => {
+                console.error('فشل الحفظ:', err);
+            });
 
             setStatus('البث جاهز ✅');
             $('link').textContent = url;
             $('link').style.display = 'block';
             $('copy').style.display = 'inline-block';
-            $('start').style.display = 'none';
             $('stop').style.display = 'inline-block';
         });
 
         peer.on('connection', conn => {
             conn.on('open', () => peer.call(conn.peer, localStream));
         });
-    };
+    }
 
     $('stop').onclick = () => {
-        localStream.getTracks().forEach(t => t.stop());
-        peer.destroy();
+        if (localStream) localStream.getTracks().forEach(t => t.stop());
+        if (peer) peer.destroy();
+        // اختياري: امسح الرابط من Firebase
+        if (userName) db.ref('clive/' + userName).remove();
         location.reload();
     };
 
