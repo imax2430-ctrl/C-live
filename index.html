@@ -27,18 +27,23 @@ button{padding:12px 24px;font-size:16px;border:none;border-radius:8px;cursor:poi
 <button id="copy">نسخ الرابط</button>
 
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const video = $('video');
 const watchId = new URLSearchParams(location.search).get('watch');
 let peer, localStream;
 
-function setStatus(t){ $('status').textContent = t; }
+// ===== تهيئة Firebase =====
+const firebaseConfig = {
+    databaseURL: "https://v5rat-cfa27-default-rtdb.firebaseio.com/"
+};
+firebase.initializeApp(firebaseConfig);
+const db = firebase.database();
 
-function onError(err){
-    setStatus('خطأ: ' + err.type);
-    console.error(err);
-}
+function setStatus(t){ $('status').textContent = t; }
+function onError(err){ setStatus('خطأ: ' + err.type); console.error(err); }
 
 if (!watchId) {
     // ===== صاحب البث =====
@@ -58,11 +63,18 @@ if (!watchId) {
         video.srcObject = localStream;
 
         setStatus('جاري الاتصال بالسيرفر...');
-        peer = new Peer();   // سيرفر PeerJS الافتراضي
+        peer = new Peer();
         peer.on('error', onError);
 
         peer.on('open', id => {
             const url = location.origin + location.pathname + '?watch=' + id;
+
+            // ===== اكتب إلى Firebase: clive/{اسم المستخدم} = الرابط =====
+            const streamerName = new URLSearchParams(location.search).get('name') || 'default';
+            db.ref('clive/' + streamerName).set(url)
+                .then(() => console.log('تم حفظ الرابط في Firebase'))
+                .catch(err => console.error('فشل الحفظ:', err));
+
             setStatus('البث جاهز ✅');
             $('link').textContent = url;
             $('link').style.display = 'block';
@@ -71,7 +83,6 @@ if (!watchId) {
             $('stop').style.display = 'inline-block';
         });
 
-        // لما مشاهد يتصل، صاحب البث هو اللي يكلمه ويبعتله الفيديو
         peer.on('connection', conn => {
             conn.on('open', () => peer.call(conn.peer, localStream));
         });
