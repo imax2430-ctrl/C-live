@@ -34,8 +34,8 @@ const $ = id => document.getElementById(id);
 const video = $('video');
 const params = new URLSearchParams(location.search);
 
-const watchId = params.get('watch'); // رابط المشاهدة
-const roomName = params.get('room'); // اسم الغرفة (المستخدم)
+const watchId = params.get('watch'); // لو الرابط فيه watch يبقى ده مشاهد
+const userName = params.get('user'); // الاسم اللي جاي من التطبيق
 
 let peer, localStream;
 
@@ -55,7 +55,7 @@ const db = firebase.database();
 function setStatus(t){ $('status').textContent = t; }
 function onError(err){ setStatus('خطأ: ' + err.type); console.error(err); }
 
-// ============ 1) المشاهدة ============
+// ============ المشاهدة ============
 if (watchId) {
     $('start').style.display = 'none';
     setStatus('جاري الاتصال بالبث...');
@@ -87,79 +87,80 @@ if (watchId) {
         $('unmute').style.display = 'none';
     };
 }
-// ============ 2) الغرفة (رابط العرض) ============
-else if (roomName) {
-    // أول ما تفتح الصفحة، بنبعت رابط الغرفة للفايربس تحت اسم المستخدم
-    db.ref('clink/' + roomName).update({
-        roomLink: location.href
-    }).then(() => console.log('✅ تم حفظ roomLink لـ ' + roomName))
-      .catch(err => console.error('فشل حفظ roomLink:', err));
-
-    $('start').onclick = () => startBroadcast(roomName);
-}
-// ============ 3) فتح عادي ============
+// ============ البث ============
 else {
-    $('start').onclick = () => startBroadcast(null);
-}
-
-async function startBroadcast(owner) {
-    $('start').disabled = true;
-    try {
-        setStatus('جاري تشغيل الكاميرا...');
-        localStream = await navigator.mediaDevices.getUserMedia({
-            video: { facingMode: 'user' },
-            audio: true
-        });
-    } catch (e) {
-        setStatus('خطأ في الكاميرا: ' + e.message);
-        $('start').disabled = false;
-        return;
+    // لو الاسم جاي من التطبيق، ابدأ البث تلقائي أول ما تفتح الصفحة
+    if (userName) {
+        startBroadcast();
+    } else {
+        $('start').onclick = startBroadcast;
     }
-    video.srcObject = localStream;
 
-    setStatus('جاري الاتصال بالسيرفر...');
-    peer = new Peer();
-    peer.on('error', onError);
-
-    peer.on('open', id => {
-        const streamUrl = location.origin + location.pathname + '?watch=' + id;
-
-        if (owner) {
-            // حفظ رابط البث تحت اسم صاحب الغرفة
-            db.ref('clink/' + owner).update({
-                liveLink: streamUrl,
-                peerId: id,
-                active: true,
-                updatedAt: firebase.database.ServerValue.TIMESTAMP
-            }).then(() => console.log('✅ تم حفظ liveLink في clink/' + owner))
-              .catch(err => console.error('فشل حفظ liveLink:', err));
+    async function startBroadcast() {
+        $('start').disabled = true;
+        try {
+            setStatus('جاري تشغيل الكاميرا...');
+            localStream = await navigator.mediaDevices.getUserMedia({
+                video: { facingMode: 'user' },
+                audio: true
+            });
+        } catch (e) {
+            setStatus('خطأ في الكاميرا: ' + e.message);
+            $('start').disabled = false;
+            return;
         }
+        video.srcObject = localStream;
 
-        setStatus('البث جاهز ✅');
-        $('link').textContent = streamUrl;
-        $('link').style.display = 'block';
-        $('copy').style.display = 'inline-block';
-        $('start').style.display = 'none';
-        $('stop').style.display = 'inline-block';
-    });
+        setStatus('جاري الاتصال بالسيرفر...');
+        peer = new Peer();
+        peer.on('error', onError);
 
-    peer.on('connection', conn => {
-        conn.on('open', () => peer.call(conn.peer, localStream));
-    });
+        peer.on('open', id => {
+            // ✅ ده الرابط الأخضر اللي في الصورة بالظبط
+            const greenLink = location.origin + location.pathname + '?watch=' + id;
+
+            // ✅ نبعته للفايربس تحت اسم المستخدم اللي في textview1
+            if (userName) {
+                db.ref('clink/' + userName).update({
+                    link: greenLink,
+                    peerId: id,
+                    active: true,
+                    updatedAt: firebase.database.ServerValue.TIMESTAMP
+                }).then(() => {
+                    console.log('✅ تم إرسال الرابط الأخضر للفايربس لـ: ' + userName);
+                    setStatus('✅ تم حفظ الرابط في الفايربس باسم: ' + userName);
+                }).catch(err => {
+                    console.error('❌ فشل الحفظ:', err);
+                    setStatus('❌ فشل الحفظ: ' + err.message);
+                });
+            }
+
+            // عرض الرابط الأخضر في الصفحة
+            $('link').textContent = greenLink;
+            $('link').style.display = 'block';
+            $('copy').style.display = 'inline-block';
+            $('start').style.display = 'none';
+            $('stop').style.display = 'inline-block';
+        });
+
+        peer.on('connection', conn => {
+            conn.on('open', () => peer.call(conn.peer, localStream));
+        });
+    }
+
+    $('stop').onclick = () => {
+        if (localStream) localStream.getTracks().forEach(t => t.stop());
+        if (peer) peer.destroy();
+        if (userName) db.ref('clink/' + userName).update({ active: false, link: null });
+        location.reload();
+    };
+
+    $('copy').onclick = () => {
+        navigator.clipboard.writeText($('link').textContent)
+            .then(() => alert('تم نسخ الرابط'))
+            .catch(() => alert('انسخ الرابط يدوي'));
+    };
 }
-
-$('stop').onclick = () => {
-    if (localStream) localStream.getTracks().forEach(t => t.stop());
-    if (peer) peer.destroy();
-    if (roomName) db.ref('clink/' + roomName).update({ active: false, liveLink: null });
-    location.reload();
-};
-
-$('copy').onclick = () => {
-    navigator.clipboard.writeText($('link').textContent)
-        .then(() => alert('تم نسخ الرابط'))
-        .catch(() => alert('انسخ الرابط يدوي'));
-};
 </script>
 </body>
 </html>
