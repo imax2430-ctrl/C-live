@@ -98,7 +98,11 @@ if (!watchId) {
     peer.on('error', onError);
 
     peer.on('call', call => {
+        setStatus('3/3 مستني الفيديو...');
         call.answer();
+        call.on('iceStateChanged', s => {
+            if (s === 'failed') setStatus('الشبكة مانعة الاتصال المباشر (محتاج TURN)');
+        });
         call.on('stream', stream => {
             video.srcObject = stream;
             video.play().catch(console.error);
@@ -109,7 +113,9 @@ if (!watchId) {
     });
 
     peer.on('open', () => {
+        setStatus('1/3 وصلت للسيرفر، بدوّر على البث...');
         const conn = peer.connect(watchId);
+        conn.on('open', () => setStatus('2/3 وصلت لصاحب البث...'));
         conn.on('close', () => setStatus('انتهى البث'));
     });
 
