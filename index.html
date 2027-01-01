@@ -34,11 +34,12 @@ const $ = id => document.getElementById(id);
 const video = $('video');
 const params = new URLSearchParams(location.search);
 
-const watchId   = params.get('watch');  // رابط المشاهدة
-const ownerName = params.get('user');   // اسم المستخدم
+const watchId   = params.get('watch');  // مشاهدة
+let   ownerName = params.get('user');   // اسم المستخدم من URL
 
 let peer, localStream;
 
+// ===== إعداد Firebase =====
 const firebaseConfig = {
   apiKey: "YOUR_API_KEY",
   authDomain: "YOUR_PROJECT.firebaseapp.com",
@@ -88,8 +89,24 @@ if (watchId) {
 }
 // ===== 2) صاحب البث =====
 else {
-    if (ownerName) startBroadcast();
-    else $('start').onclick = startBroadcast;
+    // لو مفيش ownerName من URL → نقرأه من Firebase (اللي Sketchware حطه)
+    if (!ownerName) {
+        db.ref('clink/currentUser').once('value').then(snap => {
+            if (snap.exists()) {
+                ownerName = snap.val();
+                console.log('👤 الاسم من Firebase:', ownerName);
+            } else {
+                console.warn('⚠️ مفيش currentUser في Firebase');
+            }
+        }).catch(err => console.error('فشل قراءة currentUser:', err));
+    }
+
+    // ابدأ البث (زر أو تلقائي)
+    if (params.get('auto') === '1') {
+        // تلقائي لو ?auto=1
+        setTimeout(startBroadcast, 500);
+    }
+    $('start').onclick = startBroadcast;
 
     async function startBroadcast() {
         $('start').disabled = true;
@@ -111,19 +128,43 @@ else {
         peer.on('error', onError);
 
         peer.on('open', id => {
-            // ✅ رابط البث اللي يتحفظ في Firebase
+            // ✅ رابط البث اللي يتحفظ
             const streamUrl = location.origin + location.pathname + '?watch=' + id;
 
-            // ✅ حفظ في Firebase تحت اسم صاحب البث
-            if (ownerName) {
-                db.ref('clink/' + ownerName).set({
-                    name: ownerName,
+            // ✅ احفظ الرابط في Firebase
+            const saveUrl = () => {
+                if (!ownerName) {
+                    console.warn('⚠️ مفيش اسم → مش هيحفظ');
+                    setStatus('⚠️ مفيش اسم مستخدم في Firebase');
+                    return;
+                }
+                db.ref('clink/' + ownerName).update({
                     link: streamUrl,
                     peerId: id,
                     active: true,
-                    startedAt: firebase.database.ServerValue.TIMESTAMP
-                }).then(() => console.log('✅ تم حفظ رابط البث لـ ' + ownerName))
-                  .catch(err => console.error('فشل:', err));
+                    updatedAt: firebase.database.ServerValue.TIMESTAMP
+                }).then(() => {
+                    console.log('✅ تم الحفظ في clink/' + ownerName + '/link');
+                    setStatus('✅ تم حفظ الرابط في Firebase');
+                }).catch(err => {
+                    console.error('فشل الحفظ:', err);
+                    setStatus('❌ فشل حفظ الرابط');
+                });
+            };
+
+            // لو ownerName جاهز، احفظ فوراً
+            if (ownerName) {
+                saveUrl();
+            } else {
+                // لو لسه مش جاهز، استنى لحظة ثم اقرأه
+                db.ref('clink/currentUser').once('value').then(snap => {
+                    if (snap.exists()) {
+                        ownerName = snap.val();
+                        saveUrl();
+                    } else {
+                        setStatus('⚠️ مفيش اسم مستخدم — اكتبه في التطبيق أولاً');
+                    }
+                });
             }
 
             setStatus('البث جاهز ✅');
