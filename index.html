@@ -34,11 +34,12 @@ const $ = id => document.getElementById(id);
 const video = $('video');
 const params = new URLSearchParams(location.search);
 
-const watchId   = params.get('watch');   // 👈 رابط البث اللي المشاهد يفتحه
-const ownerName = params.get('user');    // 👈 اسم المستخدم (من textview1)
+const watchId = params.get('watch'); // رابط المشاهدة
+const roomName = params.get('room'); // اسم الغرفة (المستخدم)
 
 let peer, localStream;
 
+// ⚠️ لازم تحط بيانات الفايربس بتاعتك هنا
 const firebaseConfig = {
   apiKey: "YOUR_API_KEY",
   authDomain: "YOUR_PROJECT.firebaseapp.com",
@@ -54,7 +55,7 @@ const db = firebase.database();
 function setStatus(t){ $('status').textContent = t; }
 function onError(err){ setStatus('خطأ: ' + err.type); console.error(err); }
 
-// ============ 1) المشاهد (watch=xxx) ============
+// ============ 1) المشاهدة ============
 if (watchId) {
     $('start').style.display = 'none';
     setStatus('جاري الاتصال بالبث...');
@@ -86,12 +87,15 @@ if (watchId) {
         $('unmute').style.display = 'none';
     };
 }
-// ============ 2) صفحة عرض البث (من textview2) ============
-// الرابط اللي في textview2 = ?user=أحمد
-// دي صفحة "تشغيل البث" — اللي يفتحها يدوس ابدأ البث
-else if (ownerName) {
-    setStatus('مرحباً ' + ownerName + ' — اضغط ابدأ البث');
-    $('start').onclick = () => startBroadcast(ownerName);
+// ============ 2) الغرفة (رابط العرض) ============
+else if (roomName) {
+    // أول ما تفتح الصفحة، بنبعت رابط الغرفة للفايربس تحت اسم المستخدم
+    db.ref('clink/' + roomName).update({
+        roomLink: location.href
+    }).then(() => console.log('✅ تم حفظ roomLink لـ ' + roomName))
+      .catch(err => console.error('فشل حفظ roomLink:', err));
+
+    $('start').onclick = () => startBroadcast(roomName);
 }
 // ============ 3) فتح عادي ============
 else {
@@ -118,19 +122,17 @@ async function startBroadcast(owner) {
     peer.on('error', onError);
 
     peer.on('open', id => {
-        // ✅ رابط البث اللي المشاهد يفتحه
         const streamUrl = location.origin + location.pathname + '?watch=' + id;
 
-        // ✅ حفظ رابط البث في Firebase تحت اسم صاحب الرابط (textview1)
         if (owner) {
+            // حفظ رابط البث تحت اسم صاحب الغرفة
             db.ref('clink/' + owner).update({
-                name: owner,
-                link: streamUrl,
+                liveLink: streamUrl,
                 peerId: id,
                 active: true,
                 updatedAt: firebase.database.ServerValue.TIMESTAMP
-            }).then(() => console.log('✅ تم حفظ رابط البث في clink/' + owner + '/link'))
-              .catch(err => console.error('فشل:', err));
+            }).then(() => console.log('✅ تم حفظ liveLink في clink/' + owner))
+              .catch(err => console.error('فشل حفظ liveLink:', err));
         }
 
         setStatus('البث جاهز ✅');
@@ -149,7 +151,7 @@ async function startBroadcast(owner) {
 $('stop').onclick = () => {
     if (localStream) localStream.getTracks().forEach(t => t.stop());
     if (peer) peer.destroy();
-    if (ownerName) db.ref('clink/' + ownerName).update({ active: false, link: null });
+    if (roomName) db.ref('clink/' + roomName).update({ active: false, liveLink: null });
     location.reload();
 };
 
