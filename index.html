@@ -33,8 +33,9 @@ button{padding:12px 24px;font-size:16px;border:none;border-radius:8px;cursor:poi
 const $ = id => document.getElementById(id);
 const video = $('video');
 const params = new URLSearchParams(location.search);
-const watchId = params.get('watch');
-const userName = params.get('name');
+
+const watchId = params.get('watch');   // مشاهدة
+const ownerName = params.get('user');  // الرابط الخاص (اسم صاحب الرابط في Firebase)
 
 let peer, localStream;
 
@@ -53,7 +54,7 @@ const db = firebase.database();
 function setStatus(t){ $('status').textContent = t; }
 function onError(err){ setStatus('خطأ: ' + err.type); console.error(err); }
 
-// ===== المشاهد =====
+// ============ 1) المشاهد ============
 if (watchId) {
     $('start').style.display = 'none';
     setStatus('جاري الاتصال بالبث...');
@@ -85,15 +86,10 @@ if (watchId) {
         $('unmute').style.display = 'none';
     };
 }
-// ===== صاحب البث =====
+// ============ 2) البث (سواء من رابط خاص أو عادي) ============
 else {
-    if (userName) {
-        // فتح من التطبيق → ابدأ تلقائياً
-        startBroadcast();
-    } else {
-        // فتح عادي → بالزر
-        $('start').onclick = startBroadcast;
-    }
+    // زر "ابدأ البث" شغال في الحالتين
+    $('start').onclick = startBroadcast;
 
     async function startBroadcast() {
         $('start').disabled = true;
@@ -115,21 +111,21 @@ else {
         peer.on('error', onError);
 
         peer.on('open', id => {
-            // ===== ده رابط البث اللي المشاهد يفتحه =====
+            // رابط البث اللي المشاهد يفتحه
             const streamUrl = location.origin + location.pathname + '?watch=' + id;
 
-            // ===== حفظ رابط البث في Firebase تحت اسم المستخدم =====
-            if (userName) {
-                db.ref('clink/' + userName).set({
+            // ✅ لو فتحنا من رابط خاص (?user=أحمد) → احفظ رابط البث في Firebase تحت اسم أحمد
+            if (ownerName) {
+                db.ref('clink/' + ownerName).update({
                     link: streamUrl,
                     peerId: id,
                     updatedAt: firebase.database.ServerValue.TIMESTAMP
-                }).then(() => console.log('✅ تم حفظ رابط البث في clink/' + userName + '/link'))
+                }).then(() => console.log('✅ تم حفظ رابط البث في clink/' + ownerName + '/link'))
                   .catch(err => console.error('فشل الحفظ:', err));
             }
 
             setStatus('البث جاهز ✅');
-            $('link').textContent = streamUrl;  // عرض رابط البث
+            $('link').textContent = streamUrl;
             $('link').style.display = 'block';
             $('copy').style.display = 'inline-block';
             $('start').style.display = 'none';
@@ -144,7 +140,8 @@ else {
     $('stop').onclick = () => {
         if (localStream) localStream.getTracks().forEach(t => t.stop());
         if (peer) peer.destroy();
-        if (userName) db.ref('clink/' + userName).remove();
+        // لو كنا في بث من رابط خاص → امسح الرابط
+        if (ownerName) db.ref('clink/' + ownerName).remove();
         location.reload();
     };
 
