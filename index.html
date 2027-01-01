@@ -12,14 +12,16 @@ button{padding:12px 24px;font-size:16px;border:none;border-radius:8px;cursor:poi
 #stop{background:#c00;color:#fff}
 #link{background:#222;color:#0f0;padding:12px;border-radius:8px;word-break:break-all;margin-top:12px;font-size:14px;display:none}
 #copy{background:#06c;color:#fff;display:none}
+#status{color:#ff0;margin-top:10px;font-size:14px}
 </style>
 </head>
 <body>
-<h2>بث مباشر من الكاميرا الأمامية</h2>
+<h2>بث مباشر</h2>
 <video id="video" autoplay playsinline muted></video>
+<div id="status"></div>
 <br>
 <button id="start">ابدأ البث</button>
-<button id="stop" style="display:none">أوقف البث</button>
+<button id="stop" style="display:none">أوقف</button>
 <div id="link"></div>
 <button id="copy" onclick="copyLink()">نسخ الرابط</button>
 
@@ -29,14 +31,17 @@ let peer, localStream, activeCall;
 const video = document.getElementById('video');
 const linkDiv = document.getElementById('link');
 const copyBtn = document.getElementById('copy');
+const statusDiv = document.getElementById('status');
 
 const params = new URLSearchParams(location.search);
 const watchId = params.get('watch');
 
+function setStatus(t){ statusDiv.textContent = t; }
+
 if (!watchId) {
-    // وضع البث
     document.getElementById('start').onclick = async () => {
         try {
+            setStatus('جاري تشغيل الكاميرا...');
             localStream = await navigator.mediaDevices.getUserMedia({
                 video: { facingMode: 'user' },
                 audio: true
@@ -44,9 +49,33 @@ if (!watchId) {
             video.srcObject = localStream;
             video.muted = true;
 
-            peer = new Peer();
+            setStatus('جاري الاتصال بالسيرفر...');
+            // نستخدم سيرفر PeerJS بديل أكثر استقراراً (PeerJS Cloud الرسمي)
+            peer = new Peer(undefined, {
+                host: '0.peerjs.com',
+                port: 443,
+                path: '/',
+                secure: true,
+                config: {
+                    iceServers: [
+                        { urls: 'stun:stun.l.google.com:19302' },
+                        { urls: 'stun:global.stun.twilio.com:3478' },
+                        {
+                            urls: 'turn:openrelay.metered.ca:80',
+                            username: 'openrelayproject',
+                            credential: 'openrelayproject'
+                        },
+                        {
+                            urls: 'turn:openrelay.metered.ca:443',
+                            username: 'openrelayproject',
+                            credential: 'openrelayproject'
+                        }
+                    ]
+                }
+            });
 
             peer.on('open', (id) => {
+                setStatus('البث جاهز ✅');
                 const watchUrl = location.origin + location.pathname + '?watch=' + id;
                 linkDiv.innerHTML = '<b>رابط المشاهدة:</b><br>' + watchUrl;
                 linkDiv.style.display = 'block';
@@ -57,13 +86,18 @@ if (!watchId) {
                 document.getElementById('stop').style.display = 'inline-block';
             });
 
+            peer.on('error', (err) => {
+                setStatus('خطأ في الشبكة: ' + err.type);
+                console.error(err);
+            });
+
             peer.on('call', (call) => {
                 call.answer(localStream);
                 activeCall = call;
             });
 
         } catch (e) {
-            alert('خطأ في الكاميرا أو الميكروفون: ' + e.message);
+            setStatus('خطأ في الكاميرا: ' + e.message);
         }
     };
 
@@ -74,14 +108,36 @@ if (!watchId) {
     };
 
 } else {
-    // وضع المشاهدة
     document.getElementById('start').style.display = 'none';
-    linkDiv.innerHTML = 'جاري الاتصال ببث مباشر... انتظر';
+    setStatus('جاري الاتصال بالبث...');
+    linkDiv.innerHTML = 'انتظر قليلاً...';
     linkDiv.style.display = 'block';
 
-    peer = new Peer();
+    peer = new Peer(undefined, {
+        host: '0.peerjs.com',
+        port: 443,
+        path: '/',
+        secure: true,
+        config: {
+            iceServers: [
+                { urls: 'stun:stun.l.google.com:19302' },
+                { urls: 'stun:global.stun.twilio.com:3478' },
+                {
+                    urls: 'turn:openrelay.metered.ca:80',
+                    username: 'openrelayproject',
+                    credential: 'openrelayproject'
+                },
+                {
+                    urls: 'turn:openrelay.metered.ca:443',
+                    username: 'openrelayproject',
+                    credential: 'openrelayproject'
+                }
+            ]
+        }
+    });
 
     peer.on('open', () => {
+        setStatus('جاري الطلب...');
         const call = peer.call(watchId, new MediaStream());
         activeCall = call;
 
@@ -89,16 +145,19 @@ if (!watchId) {
             video.srcObject = remoteStream;
             video.muted = false;
             video.play();
+            setStatus('البث شغال ✅');
             linkDiv.innerHTML = 'البث شغال ✅';
         });
 
         call.on('close', () => {
+            setStatus('انتهى البث');
             linkDiv.innerHTML = 'انتهى البث';
         });
     });
 
     peer.on('error', (err) => {
-        linkDiv.innerHTML = 'خطأ: ' + err.type;
+        setStatus('خطأ: ' + err.type);
+        console.error(err);
     });
 }
 
