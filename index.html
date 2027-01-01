@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>بث مباشر</title>
+<style>
+body{margin:0;padding:10px;background:#111;color:#fff;font-family:sans-serif;text-align:center}
+video{width:100%;max-width:450px;border-radius:12px;background:#000;min-height:250px}
+button{padding:12px 24px;font-size:16px;border:none;border-radius:8px;cursor:pointer;margin:8px}
+#start{background:#0a0;color:#fff;font-weight:bold}
+#stop{background:#c00;color:#fff}
+#link{background:#222;color:#0f0;padding:12px;border-radius:8px;word-break:break-all;margin-top:12px;font-size:14px;display:none}
+#copy{background:#06c;color:#fff;display:none}
+</style>
+</head>
+<body>
+<h2>بث مباشر من الكاميرا الأمامية</h2>
+<video id="video" autoplay playsinline muted></video>
+<br>
+<button id="start">ابدأ البث</button>
+<button id="stop" style="display:none">أوقف البث</button>
+<div id="link"></div>
+<button id="copy" onclick="copyLink()">نسخ الرابط</button>
+
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+let peer, localStream, activeCall;
+const video = document.getElementById('video');
+const linkDiv = document.getElementById('link');
+const copyBtn = document.getElementById('copy');
+
+const params = new URLSearchParams(location.search);
+const watchId = params.get('watch');
+
+if (!watchId) {
+    // وضع البث
+    document.getElementById('start').onclick = async () => {
+        try {
+            localStream = await navigator.mediaDevices.getUserMedia({
+                video: { facingMode: 'user' },
+                audio: true
+            });
+            video.srcObject = localStream;
+            video.muted = true;
+
+            peer = new Peer();
+
+            peer.on('open', (id) => {
+                const watchUrl = location.origin + location.pathname + '?watch=' + id;
+                linkDiv.innerHTML = '<b>رابط المشاهدة:</b><br>' + watchUrl;
+                linkDiv.style.display = 'block';
+                copyBtn.style.display = 'inline-block';
+                copyBtn.dataset.url = watchUrl;
+
+                document.getElementById('start').style.display = 'none';
+                document.getElementById('stop').style.display = 'inline-block';
+            });
+
+            peer.on('call', (call) => {
+                call.answer(localStream);
+                activeCall = call;
+            });
+
+        } catch (e) {
+            alert('خطأ في الكاميرا أو الميكروفون: ' + e.message);
+        }
+    };
+
+    document.getElementById('stop').onclick = () => {
+        if (localStream) localStream.getTracks().forEach(t => t.stop());
+        if (peer) peer.destroy();
+        location.reload();
+    };
+
+} else {
+    // وضع المشاهدة
+    document.getElementById('start').style.display = 'none';
+    linkDiv.innerHTML = 'جاري الاتصال ببث مباشر... انتظر';
+    linkDiv.style.display = 'block';
+
+    peer = new Peer();
+
+    peer.on('open', () => {
+        const call = peer.call(watchId, new MediaStream());
+        activeCall = call;
+
+        call.on('stream', (remoteStream) => {
+            video.srcObject = remoteStream;
+            video.muted = false;
+            video.play();
+            linkDiv.innerHTML = 'البث شغال ✅';
+        });
+
+        call.on('close', () => {
+            linkDiv.innerHTML = 'انتهى البث';
+        });
+    });
+
+    peer.on('error', (err) => {
+        linkDiv.innerHTML = 'خطأ: ' + err.type;
+    });
+}
+
+function copyLink() {
+    const url = copyBtn.dataset.url;
+    navigator.clipboard.writeText(url).then(() => {
+        alert('تم نسخ الرابط:\n' + url);
+    });
+}
+</script>
+</body>
+</html>
